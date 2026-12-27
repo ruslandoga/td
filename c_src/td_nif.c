@@ -1,85 +1,79 @@
 #include <erl_nif.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <td/telegram/td_json_client.h>
 
-static ERL_NIF_TERM make_atom(ErlNifEnv* env, const char* atom_name) {
-  ERL_NIF_TERM atom;
+static int get_request(ErlNifEnv* env, ERL_NIF_TERM json,
+                       ErlNifBinary* request) {
+  if (!enif_is_binary(env, json) && !enif_is_list(env, json)) return 0;
 
-  if (enif_make_existing_atom(env, atom_name, &atom, ERL_NIF_LATIN1)) {
-    return atom;
-  }
-
-  return enif_make_atom(env, atom_name);
+  // TDLib requires a null-terminated string. Append the terminator while
+  // flattening the iodata and reject any earlier null that would truncate it.
+  ERL_NIF_TERM list = enif_make_list2(env, json, enif_make_int(env, 0));
+  if (!enif_inspect_iolist_as_binary(env, list, request)) return 0;
+  return memchr(request->data, 0, request->size - 1) == NULL;
 }
 
-static ERL_NIF_TERM make_binary(ErlNifEnv* env, const void* bytes,
-                                unsigned int size) {
-  ErlNifBinary blob;
+static ERL_NIF_TERM make_response(ErlNifEnv* env, const char* response) {
+  if (!response) return enif_make_atom(env, "nil");
+
+  // TDLib reuses this buffer on the next call from the same thread.
+  size_t size = strlen(response);
   ERL_NIF_TERM term;
-
-  if (!enif_alloc_binary(size, &blob)) {
-    return make_atom(env, "out_of_memory");
-  }
-
-  memcpy(blob.data, bytes, size);
-  term = enif_make_binary(env, &blob);
-  enif_release_binary(&blob);
-
+  unsigned char* data = enif_make_new_binary(env, size, &term);
+  if (!data)
+    return enif_raise_exception(env, enif_make_atom(env, "out_of_memory"));
+  memcpy(data, response, size);
   return term;
 }
 
-ERL_NIF_TERM create_client_id(ErlNifEnv* env, int argc,
-                              const ERL_NIF_TERM argv[]) {
-  int client_id = td_create_client_id();
-  return enif_make_int(env, client_id);
+static ERL_NIF_TERM create_client_id(ErlNifEnv* env, int argc,
+                                     const ERL_NIF_TERM argv[]) {
+  return enif_make_int(env, td_create_client_id());
 }
 
-ERL_NIF_TERM send(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+static ERL_NIF_TERM send_request(ErlNifEnv* env, int argc,
+                                 const ERL_NIF_TERM argv[]) {
   int client_id;
-  if (!enif_get_int(env, argv[0], &client_id)) return enif_make_badarg(env);
-
-  ErlNifBinary bin;
-  ERL_NIF_TERM eos = enif_make_int(env, 0);
-  ERL_NIF_TERM list = enif_make_list2(env, argv[1], eos);
-
-  if (!enif_inspect_iolist_as_binary(env, list, &bin)) {
+  ErlNifBinary request;
+  if (!enif_get_int(env, argv[0], &client_id) ||
+      !get_request(env, argv[1], &request)) {
     return enif_make_badarg(env);
   }
 
-  td_send(client_id, (char*)bin.data);
-  return make_atom(env, "ok");
+  td_send(client_id, (const char*)request.data);
+  return enif_make_atom(env, "ok");
 }
 
-ERL_NIF_TERM execute(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
-  ErlNifBinary bin;
-  ERL_NIF_TERM eos = enif_make_int(env, 0);
-  ERL_NIF_TERM list = enif_make_list2(env, argv[0], eos);
+static ERL_NIF_TERM execute(ErlNifEnv* env, int argc,
+                            const ERL_NIF_TERM argv[]) {
+  ErlNifBinary request;
+  if (!get_request(env, argv[0], &request)) return enif_make_badarg(env);
 
-  if (!enif_inspect_iolist_as_binary(env, list, &bin)) {
-    return enif_make_badarg(env);
-  }
-
-  const char* response = td_execute((char*)bin.data);
-  return make_binary(env, response, strlen(response));
+  return make_response(env, td_execute((const char*)request.data));
 }
 
-ERL_NIF_TERM receive(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]) {
+static ERL_NIF_TERM receive(ErlNifEnv* env, int argc,
+                            const ERL_NIF_TERM argv[]) {
   double timeout;
   if (!enif_get_double(env, argv[0], &timeout)) return enif_make_badarg(env);
 
-  const char* response = td_receive(timeout);
-  if (!response) return make_atom(env, "nil");
+  // TDLib aborts the VM if two threads enter td_receive at once.
+  static atomic_flag receiving = ATOMIC_FLAG_INIT;
+  if (atomic_flag_test_and_set(&receiving)) {
+    return enif_raise_exception(env, enif_make_atom(env, "already_receiving"));
+  }
 
-  return make_binary(env, response, strlen(response));
+  ERL_NIF_TERM result = make_response(env, td_receive(timeout));
+  atomic_flag_clear(&receiving);
+  return result;
 }
 
 static ErlNifFunc nif_funcs[] = {
-    {"create_client_id", 0, create_client_id},
-    {"send", 2, send},
-    {"execute", 1, execute},
+    {"create_client_id", 0, create_client_id, 0},
+    {"send", 2, send_request, 0},
+    {"execute", 1, execute, 0},
     {"recv", 1, receive, ERL_NIF_DIRTY_JOB_IO_BOUND},
 };
 
-ERL_NIF_INIT(Elixir.TD, nif_funcs, NULL, NULL, NULL, NULL);
+ERL_NIF_INIT(Elixir.TD, nif_funcs, NULL, NULL, NULL, NULL)

@@ -1,5 +1,10 @@
 defmodule TD do
-  @moduledoc "Minimal Nif [TDLib client](https://core.telegram.org/tdlib/docs/td__json__client_8h.html) wrapper"
+  @moduledoc """
+  Elixir bindings for [TDLib’s JSON API](https://core.telegram.org/tdlib/docs/td__json__client_8h.html).
+
+  Pass JSON as a binary or iodata. Both `execute/1` and `send/2` raise
+  `ArgumentError` if the request contains a raw null byte.
+  """
   import Kernel, except: [send: 2]
 
   @on_load :load_nif
@@ -12,26 +17,44 @@ defmodule TD do
   end
 
   @doc """
-  Wrapper for [`td_create_client_id`](https://core.telegram.org/tdlib/docs/td__json__client_8h.html#a7feda953a66eee36bc207eb71a55c490)
+  Creates a TDLib client and returns its ID.
+
+  Updates start after the first call to `send/2`. To close the client, send
+  a `close` request and keep calling `recv/1` until you get `authorizationStateClosed`.
   """
-  @spec create_client_id :: integer
+  @spec create_client_id() :: integer()
   def create_client_id, do: :erlang.nif_error(:not_loaded)
 
   @doc """
-  Wrapper for [`td_send`](https://core.telegram.org/tdlib/docs/td__json__client_8h.html#aa8a6b2061559c80887af75381abdbddf)
+  Sends a JSON request to a client without waiting for the reply.
+
+  Use `recv/1` to read the reply. TDLib copies the request’s optional
+  `@extra` field into the reply so you can match the two.
   """
-  @spec send(integer, iodata) :: :ok
+  @spec send(integer(), iodata()) :: :ok
   def send(_client_id, _json), do: :erlang.nif_error(:not_loaded)
 
   @doc """
-  Wrapper for [`td_execute`](https://core.telegram.org/tdlib/docs/td__json__client_8h.html#aff3d28f8896cf0b74f7825e3198f5b3e)
+  Runs a synchronous request and returns the JSON reply.
+
+  TDLib returns a JSON error for methods that require a client.
+
+      iex> reply = TD.execute(~s({"@type":"getOption","name":"version"}))
+      iex> reply =~ "optionValueString"
+      true
   """
-  @spec execute(iodata) :: binary
+  @spec execute(iodata()) :: binary()
   def execute(_json), do: :erlang.nif_error(:not_loaded)
 
   @doc """
-  Wrapper for [`td_receive`](https://core.telegram.org/tdlib/docs/td__json__client_8h.html#a62715bea8e41a554d1bac763c187b662)
+  Waits up to `timeout` seconds for the next reply or update from any client.
+
+  Returns a JSON binary with an `@client_id` field, or `nil` if no message
+  is available. Use `0.0` to poll without waiting.
+
+  Use a single receiver for all clients. Overlapping calls raise
+  `ErlangError` with reason `:already_receiving`.
   """
-  @spec recv(float) :: binary | nil
+  @spec recv(float()) :: binary() | nil
   def recv(_timeout), do: :erlang.nif_error(:not_loaded)
 end
