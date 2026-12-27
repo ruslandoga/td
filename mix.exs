@@ -2,6 +2,7 @@ defmodule TD.MixProject do
   use Mix.Project
 
   @version "0.1.0"
+  @repo_url "https://github.com/ruslandoga/td"
 
   def project do
     [
@@ -9,31 +10,26 @@ defmodule TD.MixProject do
       version: @version,
       elixir: "~> 1.16",
       compilers: [:elixir_make | Mix.compilers()],
-      make_targets: ["all"],
       make_clean: ["clean"],
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       package: package(),
       description: "A thin TDLib wrapper for Elixir",
       name: "TD",
-      source_url: "https://github.com/ruslandoga/td",
-      homepage_url: "https://github.com/ruslandoga/td",
+      source_url: @repo_url,
+      homepage_url: @repo_url,
       docs: docs()
     ]
   end
 
-  # Run "mix help compile.app" to learn about applications.
   def application do
-    [
-      extra_applications: [:logger]
-    ]
+    [extra_applications: [:logger]]
   end
 
-  # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:elixir_make, "~> 0.7.0", runtime: false},
-      {:ex_doc, "~> 0.30", only: :docs, runtime: false}
+      {:elixir_make, "~> 0.10.1", runtime: false},
+      {:ex_doc, "~> 0.40", only: :docs, runtime: false}
     ]
   end
 
@@ -49,9 +45,7 @@ defmodule TD.MixProject do
       ),
       name: "td",
       licenses: ["MIT"],
-      links: %{
-        "GitHub" => "https://github.com/ruslandoga/td"
-      }
+      links: %{"GitHub" => @repo_url}
     ]
   end
 
@@ -60,7 +54,7 @@ defmodule TD.MixProject do
       main: "readme",
       extras: ["README.md"],
       source_ref: "v#{@version}",
-      source_url: "https://github.com/ruslandoga/td"
+      source_url: @repo_url
     ]
   end
 end
